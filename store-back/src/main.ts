@@ -1,9 +1,11 @@
-import { NestFactory } from '@nestjs/core';
-import { AppModule } from './app.module';
 import { ValidationPipe } from '@nestjs/common';
-import process from 'process';
+import { ConfigService } from '@nestjs/config';
+import { NestFactory } from '@nestjs/core';
+import { AppConfig } from '@common/config';
+import { AppLoggerService } from '@common/logger';
+import { AppModule } from './app.module';
 
-async function main() {
+async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
 
   app.setGlobalPrefix('api');
@@ -13,9 +15,18 @@ async function main() {
       whitelist: true,
       forbidNonWhitelisted: true,
       transform: true,
-    }
-    )
+    }),
   );
-  await app.listen(process.env.PORT ?? 3000);
+
+  const configService = app.get(ConfigService);
+  const logger = app.get(AppLoggerService);
+  const { port } = configService.getOrThrow<AppConfig>('app');
+
+  await app.listen(port);
+  logger.log(
+    `Aplicación escuchando en http://localhost:${port}/api`,
+    'Bootstrap',
+  );
 }
-main();
+
+void bootstrap();

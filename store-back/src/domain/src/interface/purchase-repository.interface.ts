@@ -1,0 +1,23 @@
+import { PaymentMethod, PaymentStatus, Purchase } from '@domain/model';
+
+// Modelo de lectura para el historial: incluye el nombre del producto
+export interface PurchaseSummary {
+  id: string;
+  createdAt: Date;
+  paymentMethod: PaymentMethod;
+  status: PaymentStatus;
+  total: number;
+  items: {
+    productId: string;
+    productName: string;
+    quantity: number;
+    unitPrice: number;
+  }[];
+}
+
+export interface IPurchaseRepository {
+  findByRequestId(requestId: string): Promise<Purchase | null>;
+  save(purchase: Purchase): Promise<void>;
+  settlePending(userId: string, chargeId: string): Promise<void>;
+  findSummariesByUser(userId: string): Promise<PurchaseSummary[]>;
+}

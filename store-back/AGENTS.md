@@ -44,17 +44,22 @@ Este repositorio (`store-back`) es **solo el backend** (API REST). El frontend (
 
 ## 3. Arquitectura
 
-**Arquitectura hexagonal (Ports & Adapters)** con tres capas, aplicando SOLID, KISS y YAGNI.
+**Arquitectura hexagonal (Ports & Adapters)** en su variante orientada a `adapter/`, `common/`, `domain/src/`, `handler/` y `model/`, aplicando SOLID, KISS y YAGNI.
 
 ### 3.1 Regla de dependencias
 
 ```
-infrastructure  ──►  application  ──►  domain
+adapter/in/http ──► handler ──► domain/src (usecase, model, interface, common) ◄── adapter/out
+                       │                                                                │
+                       └───────────────────────► model / common ◄───────────────────────┘
 ```
 
-- **`domain`**: TypeScript puro. **Prohibido** importar `@nestjs/*`, `typeorm` o cualquier librería de infraestructura.
-- **`application`**: depende solo de `domain` y de sus propios puertos. Los casos de uso **no** llevan `@Injectable()`; se cablean en `infrastructure/config`.
-- **`infrastructure`**: implementa los puertos (adapters), expone la API REST y configura Nest. Es la única capa que conoce Nest, TypeORM, Cloudinary, bcrypt, JWT, etc.
+- **`domain/src/`**: TypeScript **100% puro**. **Prohibido** importar `@nestjs/*`, `typeorm`, `bcrypt`, `class-validator` o cualquier capa externa (`@adapter/*`, `@common/*`, `@handler/*`, `@model/*`). Contiene modelos, excepciones/políticas de dominio, interfaces de contratos (con `DI_TOKENS`) y casos de uso concretos (sin `@Injectable()`).
+- **`instance-domain.module.ts`**: único módulo puente que instancia los casos de uso de `domain/src/usecase/` vía `useFactory` inyectando implementaciones de `adapter/out/` por `DI_TOKENS`.
+- **`handler/`**: capa `@Injectable()` de Nest que orquesta los casos de uso y traduce entre DTOs (`@model/dto`) y modelos de dominio (`@domain/model`) mediante `@model/mapper`.
+- **`adapter/`**: implementa los adaptadores de entrada (`in/http`) y salida (`out/postgres`, `out/security`, `out/notification`, `out/storage`).
+- **`common/`**: infraestructura transversal de Nest (validación de entorno, filtro global de excepciones, guards, interceptors HTTP, logger, `response-states`, decoradores, utilidades y carpeta `strategies/` reservada para JWT).
+- **`model/`**: DTOs de entrada/salida, enums de aplicación (re-exportando enums de dominio), excepciones HTTP personalizadas, interfaces de respuesta/usuario autenticado y mappers Domain ↔ DTO.
 
 ### 3.2 Estructura de carpetas
 
@@ -62,45 +67,61 @@ infrastructure  ──►  application  ──►  domain
 src/
 ├── main.ts
 ├── app.module.ts
+├── config.module.ts            Módulo @Global() de configuración y validación de entorno + logger
+├── instance-domain.module.ts   Cableado de casos de uso del dominio (useFactory + DI_TOKENS)
+├── adapter/
+│   ├── in/http/                Controladores REST (health, product, client, purchase, billing-cycle, me) e image-upload.ts
+│   └── out/
+│       ├── postgres/           DatabaseModule, typeorm.config.ts, entity/, mapper/, repositorios TypeORM y UnitOfWork
+│       ├── security/           BcryptPasswordHasherAdapter
+│       ├── notification/       WhatsAppPaymentReminderAdapter (links wa.me)
+│       └── storage/            NoopImageStorageAdapter (temporal hasta integrar Cloudinary)
+├── common/
+│   ├── config/                 app.config.ts, env.validation.ts (class-validator)
+│   ├── decorators/             @CurrentUser, @Roles, @Public
+│   ├── exceptions/             GlobalExceptionFilter
+│   ├── guards/                 DevAuthGuard (temporal), RolesGuard
+│   ├── interceptors/           HttpLoggingInterceptor, ResponseInterceptor
+│   ├── logger/                 AppLoggerService
+│   ├── response-states/        Catálogo de estados y códigos estandarizados de respuesta
+│   ├── strategies/             Reservado para JwtStrategy (inactivo hasta integrar JWT)
+│   └── utils/                  Formateadores COP y fechas en America/Bogota
 ├── domain/
-│   ├── model/            Modelos de dominio, value objects (Phone) y enums (Role, PaymentMethod, PaymentStatus)
-│   ├── exception/        Excepciones de negocio (DomainException y subclases)
-│   └── service/          Reglas puras que no pertenecen a un modelo (BillingPolicy: 10 días)
-├── application/
-│   ├── ports/
-│   │   ├── in/           Contratos de casos de uso (abstract class)
-│   │   └── out/          Contratos hacia infraestructura (repositorios, UnitOfWork, storage…)
-│   └── useCases/         Implementaciones de los casos de uso (*.service.ts)
-└── infrastructure/
-    ├── adapters/
-    │   ├── in/rest/      controllers/, dto/ (request y *-response), decorators/, guards/, filters/, image-upload.ts
-    │   └── out/
-    │       ├── persistence/   entity/, adapters TypeORM, UnitOfWork
-    │       ├── storage/       Cloudinary
-    │       ├── security/      bcrypt, JWT strategy
-    │       └── notification/  Generador de links wa.me
-    ├── config/           Módulo Nest, cableado de providers (useFactory), BD, seed del admin
-    └── mappers/          Dominio ↔ Entity ↔ DTO
+│   └── src/
+│       ├── common/             DomainException + subclases y BillingPolicy (10 días)
+│       ├── interface/          Interfaces de repositorios/servicios + DI_TOKENS
+│       ├── model/              Modelos de dominio, value objects (Phone), ServerHealthStatus y enums
+│       └── usecase/            Casos de uso concretos (TypeScript puro)
+├── handler/                    Handlers @Injectable() orquestadores de casos de uso y mappers
+└── model/
+    ├── dto/                    DTOs de request y response
+    ├── enum/                   ResponseCode + re-export de Role, PaymentMethod, PaymentStatus
+    ├── exceptions/             AppHttpException
+    ├── interfaces/             ApiResponse, ResponseState, AuthUser
+    └── mapper/                 Mappers (Domain ↔ DTO)
 ```
 
 ### 3.3 Responsabilidades
 
 | Pieza | Hace | No hace |
 |---|---|---|
-| Controller | Recibe el DTO, llama al puerto de entrada, mapea la respuesta | Lógica de negocio, acceso a la BD |
-| Caso de uso | Orquesta repositorios y aplica reglas dentro de una transacción | Conocer HTTP o TypeORM |
-| Modelo de dominio | Invariantes y cálculos (`Purchase.create`, `total`) | Persistirse a sí mismo |
-| Adapter de persistencia | Traducir el puerto a TypeORM / SQL | Decidir reglas de negocio |
-| Mapper | Convertir entre representaciones | Validar |
+| Controller (`adapter/in/http`) | Recibe y valida DTO/params/files, delega al `Handler` | Lógica de negocio, acceso a BD, mapeo manual |
+| Handler (`handler/`) | Orquesta el caso de uso y mapea Domain ↔ DTO | Reglas de negocio ni consultas SQL |
+| Caso de uso (`domain/src/usecase`) | Orquesta repositorios y aplica reglas dentro de una transacción | Conocer HTTP, NestJS o TypeORM |
+| Modelo de dominio (`domain/src/model`) | Invariantes y cálculos (`Purchase.create`, `total`) | Persistirse a sí mismo |
+| Adapter de persistencia (`adapter/out/postgres`) | Traduce interfaces de dominio a TypeORM / SQL | Decidir reglas de negocio |
+| Persistence Mapper (`adapter/out/postgres/mapper`) | Convierte Domain ↔ TypeORM Entity | Validar reglas de negocio |
+| DTO Mapper (`model/mapper`) | Convierte Domain ↔ DTO de respuesta | Validar |
 
 ### 3.4 Patrones adoptados
 
-- **Puertos como `abstract class`:** sirven de contrato y de token de inyección en Nest. No usar `interface` + `Symbol`.
+- **Interfaces puras + `DI_TOKENS`:** los contratos en `domain/src/interface/` son `interface` de TypeScript puro acoplados mediante `Symbol`s (`DI_TOKENS`) y `useFactory` en `database.module.ts` e `instance-domain.module.ts`.
 - **Repository** por agregado, con solo los métodos necesarios (ISP). No crear un repositorio genérico base.
-- **Unit of Work (`UnitOfWorkPort.run(work)`):** toda operación que escribe en más de una tabla pasa por aquí. El adapter usa `dataSource.transaction(...)`.
+- **Unit of Work (`IUnitOfWork.run(work)`):** toda operación que escribe en más de una tabla pasa por aquí (`TypeOrmUnitOfWork` usa `dataSource.transaction(...)` e instancia repositorios con ese `EntityManager`).
 - **Factory method** en el dominio: los modelos tienen constructor privado, `create(...)` (registro nuevo, valida invariantes y genera el id con `randomUUID`) y `restore(props)` (rehidratación desde persistencia, sin validar). Ej.: `Purchase.create`, `BillingCycle.close`.
-- **Data Mapper** en `infrastructure/mappers`.
-- **CRUD agrupado:** un puerto de entrada por agregado para el CRUD (`ManageProductsUseCase`); una clase por operación con lógica de negocio real (`RegisterPurchaseService`, `CloseBillingCycleService`).
+- **Data Mapper** separado: `adapter/out/postgres/mapper/` (Domain ↔ Entity) y `model/mapper/` (Domain ↔ DTO).
+- **CRUD agrupado:** un caso de uso y handler por recurso para CRUD (`ManageProductsUseCase` + `ManageProductsHandler`); una clase dedicada por operación con lógica de negocio compleja (`RegisterPurchaseUseCase`, `CloseBillingCycleUseCase`, `GetServerHealthStatusUseCase`).
+- **Respuestas HTTP estandarizadas:** `ResponseInterceptor` envuelve respuestas 200/201 en `{ status, code, message, data, timestamp }` (respetando `204 No Content` sin body) y `GlobalExceptionFilter` responde errores con el mismo sobre y `data: null`.
 
 **Descartados a propósito (YAGNI):**
 - Strategy para métodos de pago.
@@ -120,27 +141,28 @@ src/
   | Rol | Archivo |
   |---|---|
   | Modelo de dominio / value object | `user.model.ts`, `phone.model.ts` |
-  | Servicio de dominio | `billing-policy.service.ts` |
-  | Excepción | `insufficient-stock.exception.ts` |
-  | Entity | `user.entity.ts` |
-  | Enum | `role.enum.ts` |
-  | Puerto de entrada | `register-purchase.use-case.ts` |
-  | Puerto de salida | `product-repository.port.ts` |
-  | Caso de uso | `register-purchase.service.ts` |
-  | Adapter de persistencia | `typeorm-product.adapter.ts` |
+  | Servicio / política de dominio | `billing-policy.service.ts` |
+  | Excepción de dominio | `insufficient-stock.exception.ts` |
+  | Entity TypeORM | `user.entity.ts` |
+  | Enum | `role.enum.ts`, `response-code.enum.ts` |
+  | Contrato de salida / repositorio | `product-repository.interface.ts` |
+  | Caso de uso | `register-purchase.usecase.ts` |
+  | Handler | `register-purchase.handler.ts` |
+  | Repositorio TypeORM | `typeorm-product.repository.ts` |
   | Controller | `product.controller.ts` |
   | DTO | `create-product.dto.ts` |
-  | Mapper | `product.mapper.ts` |
+  | Mapper Domain ↔ DTO | `product.mapper.ts` |
+  | Mapper Domain ↔ Entity | `product.persistence-mapper.ts` |
 
-- **Clases:**
+- **Clases e interfaces:**
 
   | Rol | Nombre |
   |---|---|
   | Entity | `XxxEntity` |
-  | Puerto de entrada | `XxxUseCase` |
-  | Caso de uso | `XxxService` |
-  | Puerto de salida | `XxxPort` / `XxxRepositoryPort` |
-  | Adapter | `TypeOrmXxxAdapter` / `CloudinaryXxxAdapter` |
+  | Caso de uso | `XxxUseCase` |
+  | Handler | `XxxHandler` |
+  | Contrato de salida | `IXxxRepository` / `IXxx` |
+  | Repositorio / Adapter | `TypeOrmXxxRepository` / `BcryptXxxAdapter` / `WhatsAppXxxAdapter` |
   | Excepción | `XxxException` |
 
 - **Base de datos:** tablas en plural y `snake_case`; columnas en `snake_case` mapeadas explícitamente con `name: 'user_id'`; propiedades TS en `camelCase`.
@@ -152,11 +174,11 @@ src/
   | Check | `chk_` | `chk_users_debt` |
   | Índice | `idx_` | `idx_purchases_created` |
 
-- **Enums de Postgres** con `enumName` explícito (`user_role`, `payment_method`, `payment_status`). Los enums TS viven en `domain/model` y la infraestructura los importa.
+- **Enums de Postgres** con `enumName` explícito (`user_role`, `payment_method`, `payment_status`). Los enums TS viven en `domain/src/model/` y se re-exportan desde `model/enum/`.
 
 ### 4.2 Entities (TypeORM)
 
-Hay que seguir el estilo de los archivos existentes en `infrastructure/adapters/out/persistence/entity/`:
+Hay que seguir el estilo de los archivos existentes en `adapter/out/postgres/entity/`:
 - **Un decorador por línea** sobre cada propiedad.
 - **Propiedades obligatorias con `!:`**; **columnas nullable con `?: T | null`**.
 - **Siempre `type` explícito** en `@Column`.
@@ -176,15 +198,15 @@ Hay que seguir el estilo de los archivos existentes en `infrastructure/adapters/
 - No usar `any`. Preferir tipos explícitos en las firmas públicas de puertos y casos de uso.
 - Los DTO validan forma y formato con `class-validator`; las reglas de negocio van en el dominio.
 - **Imports:**
-  - Entre carpetas, usar los alias de `tsconfig.json` (`@domain/*`, `@application/*`, `@infrastructure/*`) apuntando al barril de la carpeta. Ejemplo: `import { User, Role } from '@domain/model'`.
+  - Entre carpetas, usar los alias de `tsconfig.json` (`@domain/*`, `@adapter/*`, `@common/*`, `@handler/*`, `@model/*`) apuntando al barril de la carpeta. Ejemplo: `import { User, Role } from '@domain/model'`.
   - Entre archivos de la misma carpeta, usar import relativo `./archivo` y nunca el propio `index.ts`, porque eso crea ciclos.
   - Cada carpeta de código tiene un `index.ts` con `export * from './archivo'`. Al crear un archivo, agrégalo al barril.
 - Archivos subidos: tipar con `Express.Multer.File` (`@types/multer`).
 
 ### 4.4 Manejo de errores
 
-- **El dominio y la capa de aplicación lanzan solo subclases de `DomainException`.** Nunca `HttpException` de Nest.
-- **Un filtro global** (`infrastructure/adapters/in/rest/filters/global-exception.filter.ts`) traduce las excepciones a HTTP:
+- **El dominio y los casos de uso lanzan solo subclases de `DomainException`.** Nunca `HttpException` de Nest.
+- **Un filtro global** (`common/exceptions/global-exception.filter.ts`) traduce las excepciones a HTTP usando `common/response-states/`:
 
   | Excepción | HTTP |
   |---|---|
@@ -194,7 +216,7 @@ Hay que seguir el estilo de los archivos existentes en `infrastructure/adapters/
   | `BusinessRuleException` | 422 |
   | Errores no controlados | 500, con un mensaje genérico (no exponer `error.message` ni stack) |
 
-- **Formato de respuesta de error:** `{ timestamp, status, error, message }`.
+- **Formato de respuesta estándar:** `{ status, code, message, data, timestamp }` (en errores `data: null`; en `204 No Content` sin body).
 - **Las violaciones de constraints de Postgres** (`23505` unique, `23514` check) se traducen en el adapter o en el filtro a la excepción de dominio que corresponda. No deben llegar como 500.
 
 ---
@@ -298,6 +320,7 @@ Diseño acordado:
 
 | Método | Ruta | Rol |
 |---|---|---|
+| GET | `/health` | público (`@Public()`) |
 | GET | `/auth/users` | público |
 | POST | `/auth/login`, `/auth/first-login` | público / token temporal |
 | CRUD | `/products` | ADMIN (GET: todos; acepta `?search=`) |
@@ -319,7 +342,7 @@ Todos los comandos se ejecutan dentro de `store-back/`.
 npm install
 
 # 2. Variables de entorno
-cp .env.template .env        # ajustar credenciales
+cp .env.example .env         # ajustar credenciales
 
 # 3. Base de datos local (Postgres 15 en Docker; datos en ./postgres)
 #    synchronize: true crea/actualiza las tablas a partir de las entities al arrancar
@@ -333,9 +356,9 @@ npm run start:dev            # watch mode → http://localhost:3000/api
 
 ```
 
-### Variables de entorno (`.env.template`)
+### Variables de entorno (`.env.example`)
 
-`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_SCHEMA` (= `store`), `PORT`.
+`NODE_ENV`, `PORT`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_SCHEMA` (= `store`), `DB_SYNCHRONIZE`.
 
 Variables pendientes de agregar cuando se integren los servicios:
 - `JWT_SECRET`
@@ -349,7 +372,7 @@ Variables pendientes de agregar cuando se integren los servicios:
 
 ### No modificar
 
-- **`.env`**: es local y contiene secretos. Los cambios de variables van en `.env.template`.
+- **`.env`**: es local y contiene secretos. Los cambios de variables van en `.env.example`.
 - **`postgres/`** (datos del contenedor), **`dist/`** y **`node_modules/`**.
 - **`package-lock.json` a mano.** Solo cambia vía `npm install`.
 - **Nombres de tablas, columnas, constraints y enums de Postgres**, salvo aprobación explícita.
@@ -384,18 +407,21 @@ Dependencias previstas y aprobadas para cuando se necesiten:
 
 | Elemento | Estado |
 |---|---|
-| Scaffold Nest + conexión TypeORM a la BD local (`app.module.ts`) | ✅ |
-| Enums de dominio (`Role`, `PaymentMethod`, `PaymentStatus`) | ✅ |
-| Entities TypeORM (6 tablas + `TimestampedEntity`) | ✅ |
-| Modelos de dominio y excepciones | ✅ |
-| `BillingPolicy` (domain/service) | ✅ |
-| Puertos `application/ports/in` y `application/ports/out` | ✅ |
-| Casos de uso (`application/useCases`), excepto `AuthenticateUseCase` (va con JWT) | ✅ |
-| Adapters de persistencia + `UnitOfWork` | ⏳ |
-| Controllers, DTOs, filtro global, `DevAuthGuard`, `RolesGuard`, mappers de respuesta | ✅ (falta registrarlos en el módulo) |
+| Scaffold Nest + configuración validada (`config.module.ts`) + `DatabaseModule` | ✅ |
+| Enums de dominio (`Role`, `PaymentMethod`, `PaymentStatus`) y `ResponseCode` | ✅ |
+| Entities TypeORM (6 tablas + `TimestampedEntity`) y persistence mappers | ✅ |
+| Modelos de dominio, excepciones (`domain/src/common`) y `BillingPolicy` | ✅ |
+| Interfaces y `DI_TOKENS` (`domain/src/interface`) | ✅ |
+| Casos de uso (`domain/src/usecase`), excepto `AuthenticateUseCase` (va con JWT) | ✅ |
+| Repositorios TypeORM (incl. `health`) + `TypeOrmUnitOfWork` | ✅ |
+| Adaptadores `BcryptPasswordHasher` y `WhatsAppPaymentReminder` | ✅ |
+| `NoopImageStorageAdapter` temporal (listo para reemplazar por Cloudinary) | ✅ |
+| Handlers (`handler/`), Controllers (`adapter/in/http`), DTOs y mappers (`model/`) | ✅ |
+| `GlobalExceptionFilter`, `ResponseInterceptor`, `HttpLoggingInterceptor`, `DevAuthGuard`, `RolesGuard`, `AppLoggerService` | ✅ |
+| Cableado completo en `instance-domain.module.ts` y `app.module.ts` | ✅ |
 | Seed del admin inicial | ⏳ |
-| Cloudinary | ⏳ |
-| JWT + Passport | ⏳ (al final) |
+| Cloudinary (`CloudinaryImageStorageAdapter`) | ⏳ |
+| JWT + Passport (`common/strategies`) | ⏳ (al final) |
 
 **Orden de implementación acordado:**
 1. Dominio.

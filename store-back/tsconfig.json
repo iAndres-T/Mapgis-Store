@@ -23,9 +23,11 @@
     "noFallthroughCasesInSwitch": false,
     "types": ["node", "multer"],
     "paths": {
-      "@domain/*": ["./src/domain/*"],
-      "@application/*": ["./src/application/*"],
-      "@infrastructure/*": ["./src/infrastructure/*"]
+      "@domain/*": ["./src/domain/src/*"],
+      "@adapter/*": ["./src/adapter/*"],
+      "@common/*": ["./src/common/*"],
+      "@handler/*": ["./src/handler/*"],
+      "@model/*": ["./src/model/*"]
     }
   }
 }
