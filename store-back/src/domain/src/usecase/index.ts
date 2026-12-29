@@ -1,3 +1,4 @@
+export * from './authenticate.usecase';
 export * from './close-billing-cycle.usecase';
 export * from './get-server-health-status.usecase';
 export * from './manage-clients.usecase';

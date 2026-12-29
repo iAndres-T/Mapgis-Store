@@ -1,3 +1,4 @@
+export * from './authenticate.handler';
 export * from './close-billing-cycle.handler';
 export * from './get-server-health-status.handler';
 export * from './manage-clients.handler';

@@ -50,6 +50,7 @@ const HTTP_STATUS_TO_CODE: Partial<Record<number, ResponseCode>> = {
   [HttpStatus.NOT_FOUND]: ResponseCode.NOT_FOUND,
   [HttpStatus.CONFLICT]: ResponseCode.CONFLICT,
   [HttpStatus.UNPROCESSABLE_ENTITY]: ResponseCode.UNPROCESSABLE_ENTITY,
+  [HttpStatus.TOO_MANY_REQUESTS]: ResponseCode.TOO_MANY_REQUESTS,
   [HttpStatus.SERVICE_UNAVAILABLE]: ResponseCode.SERVICE_UNAVAILABLE,
 };
 

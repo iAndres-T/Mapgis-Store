@@ -43,6 +43,11 @@ export const ResponseStates = {
     code: ResponseCode.UNPROCESSABLE_ENTITY,
     message: 'No se pudo procesar la operación por reglas de negocio',
   },
+  TOO_MANY_REQUESTS: {
+    status: HttpStatus.TOO_MANY_REQUESTS,
+    code: ResponseCode.TOO_MANY_REQUESTS,
+    message: 'Demasiados intentos, intenta más tarde',
+  },
   INTERNAL_ERROR: {
     status: HttpStatus.INTERNAL_SERVER_ERROR,
     code: ResponseCode.INTERNAL_ERROR,

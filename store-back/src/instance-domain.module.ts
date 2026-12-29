@@ -1,8 +1,20 @@
 import { Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { JwtModule } from '@nestjs/jwt';
+import { PassportModule } from '@nestjs/passport';
 import { WhatsAppPaymentReminderAdapter } from '@adapter/out/notification';
-import { DatabaseModule } from '@adapter/out/postgres';
-import { BcryptPasswordHasherAdapter } from '@adapter/out/security';
-import { NoopImageStorageAdapter } from '@adapter/out/storage';
+import { AdminSeedService, DatabaseModule } from '@adapter/out/postgres';
+import {
+  BcryptPasswordHasherAdapter,
+  JwtTokenAdapter,
+} from '@adapter/out/security';
+import {
+  CloudinaryImageStorageAdapter,
+  NoopImageStorageAdapter,
+} from '@adapter/out/storage';
+import { CloudinaryConfig, JwtConfig } from '@common/config';
+import { AppLoggerService } from '@common/logger';
+import { JwtStrategy } from '@common/strategies';
 import {
   DI_TOKENS,
   IBillingRepository,
@@ -12,10 +24,12 @@ import {
   IPaymentReminder,
   IProductRepository,
   IPurchaseRepository,
+  ITokenService,
   IUnitOfWork,
   IUserRepository,
 } from '@domain/interface';
 import {
+  AuthenticateUseCase,
   CloseBillingCycleUseCase,
   GetServerHealthStatusUseCase,
   ManageClientsUseCase,
@@ -26,7 +40,16 @@ import {
 } from '@domain/usecase';
 
 @Module({
-  imports: [DatabaseModule],
+  imports: [
+    DatabaseModule,
+    PassportModule,
+    JwtModule.registerAsync({
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => ({
+        secret: configService.getOrThrow<JwtConfig>('jwt').secret,
+      }),
+    }),
+  ],
   providers: [
     {
       provide: DI_TOKENS.PASSWORD_HASHER,
@@ -38,8 +61,24 @@ import {
     },
     {
       provide: DI_TOKENS.IMAGE_STORAGE,
-      useClass: NoopImageStorageAdapter,
+      inject: [ConfigService, AppLoggerService],
+      useFactory: (
+        configService: ConfigService,
+        logger: AppLoggerService,
+      ): IImageStorage => {
+        const config = configService.getOrThrow<CloudinaryConfig>('cloudinary');
+        if (config.enabled) {
+          return new CloudinaryImageStorageAdapter(config, logger);
+        }
+        return new NoopImageStorageAdapter(logger);
+      },
     },
+    {
+      provide: DI_TOKENS.TOKEN_SERVICE,
+      useClass: JwtTokenAdapter,
+    },
+    JwtStrategy,
+    AdminSeedService,
     {
       provide: GetServerHealthStatusUseCase,
       inject: [DI_TOKENS.HEALTH_REPOSITORY],
@@ -73,6 +112,21 @@ import {
       ) => new ManageClientsUseCase(users, hasher, uow),
     },
     {
+      provide: AuthenticateUseCase,
+      inject: [
+        DI_TOKENS.USER_REPOSITORY,
+        DI_TOKENS.PASSWORD_HASHER,
+        DI_TOKENS.TOKEN_SERVICE,
+        DI_TOKENS.UNIT_OF_WORK,
+      ],
+      useFactory: (
+        users: IUserRepository,
+        hasher: IPasswordHasher,
+        tokens: ITokenService,
+        uow: IUnitOfWork,
+      ) => new AuthenticateUseCase(users, hasher, tokens, uow),
+    },
+    {
       provide: RegisterPurchaseUseCase,
       inject: [DI_TOKENS.UNIT_OF_WORK],
       useFactory: (uow: IUnitOfWork) => new RegisterPurchaseUseCase(uow),
@@ -97,9 +151,13 @@ import {
     },
   ],
   exports: [
+    PassportModule,
+    JwtModule,
+    JwtStrategy,
     GetServerHealthStatusUseCase,
     ManageProductsUseCase,
     ManageClientsUseCase,
+    AuthenticateUseCase,
     RegisterPurchaseUseCase,
     QueryBillingCyclesUseCase,
     CloseBillingCycleUseCase,

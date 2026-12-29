@@ -33,6 +33,19 @@ export class User {
     });
   }
 
+  /** Crea el administrador inicial cuando ya se provee una contraseña definitiva en entorno. */
+  static createSeedAdmin(name: string, passwordHash: string): User {
+    return new User({
+      id: randomUUID(),
+      name: User.validateName(name),
+      role: Role.ADMIN,
+      passwordHash,
+      mustChangePassword: false,
+      phone: null,
+      debt: 0,
+    });
+  }
+
   static restore(props: UserProps): User {
     return new User({ ...props });
   }

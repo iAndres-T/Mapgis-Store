@@ -1,3 +1,4 @@
+export * from './auth.controller';
 export * from './billing-cycle.controller';
 export * from './client.controller';
 export * from './health.controller';

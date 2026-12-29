@@ -10,8 +10,10 @@ export class WhatsAppPaymentReminderAdapter implements IPaymentReminder {
       : `hasta el ${formatBogotaDate(reminder.closedAt)}`;
 
     const message =
-      `Hola ${reminder.name}, te comparto el saldo pendiente de la Tienda de Confianza ` +
-      `correspondiente al periodo ${period}: ${formatCop(reminder.amount)}. ¡Muchas gracias!`;
+      `Holis ${reminder.name}, te comparto el saldo pendiente de la Tienda ` +
+      `correspondiente al periodo ${period}: ${formatCop(reminder.amount)}. ` +
+      `\n\nLlave: @3007051374 ` +
+      `\n\n¡Muchas gracias!`;
 
     return `https://wa.me/${reminder.phone}?text=${encodeURIComponent(message)}`;
   }

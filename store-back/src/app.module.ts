@@ -1,6 +1,9 @@
 import { Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { ThrottlerModule } from '@nestjs/throttler';
 import {
+  AuthController,
   BillingCycleController,
   ClientController,
   HealthController,
@@ -9,13 +12,15 @@ import {
   PurchaseController,
 } from '@adapter/in/http';
 import { DatabaseModule } from '@adapter/out/postgres';
+import { ThrottleConfig } from '@common/config';
 import { GlobalExceptionFilter } from '@common/exceptions';
-import { DevAuthGuard, RolesGuard } from '@common/guards';
+import { JwtAuthGuard, PasswordChangeGuard, RolesGuard } from '@common/guards';
 import {
   HttpLoggingInterceptor,
   ResponseInterceptor,
 } from '@common/interceptors';
 import {
+  AuthenticateHandler,
   CloseBillingCycleHandler,
   GetServerHealthStatusHandler,
   ManageClientsHandler,
@@ -28,9 +33,32 @@ import { AppConfigModule } from './config.module';
 import { InstanceDomainModule } from './instance-domain.module';
 
 @Module({
-  imports: [AppConfigModule, DatabaseModule, InstanceDomainModule],
+  imports: [
+    AppConfigModule,
+    DatabaseModule,
+    InstanceDomainModule,
+    ThrottlerModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => {
+        const { loginLimit, loginTtlMs } =
+          configService.getOrThrow<ThrottleConfig>('throttle');
+        return {
+          errorMessage:
+            'Demasiados intentos de inicio de sesión, intenta más tarde',
+          throttlers: [
+            {
+              name: 'login',
+              ttl: loginTtlMs,
+              limit: loginLimit,
+            },
+          ],
+        };
+      },
+    }),
+  ],
   controllers: [
     HealthController,
+    AuthController,
     ProductController,
     ClientController,
     PurchaseController,
@@ -39,6 +67,7 @@ import { InstanceDomainModule } from './instance-domain.module';
   ],
   providers: [
     GetServerHealthStatusHandler,
+    AuthenticateHandler,
     ManageProductsHandler,
     ManageClientsHandler,
     RegisterPurchaseHandler,
@@ -47,7 +76,11 @@ import { InstanceDomainModule } from './instance-domain.module';
     QueryMyAccountHandler,
     {
       provide: APP_GUARD,
-      useClass: DevAuthGuard,
+      useClass: JwtAuthGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: PasswordChangeGuard,
     },
     {
       provide: APP_GUARD,

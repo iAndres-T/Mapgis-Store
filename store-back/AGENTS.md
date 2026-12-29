@@ -33,9 +33,9 @@ Este repositorio (`store-back`) es **solo el backend** (API REST). El frontend (
 | ORM | TypeORM + `@nestjs/typeorm` |
 | Base de datos | PostgreSQL. **En producción es una BD compartida de la empresa**, esquema `store` |
 | Validación | `class-validator` + `class-transformer` (`ValidationPipe` global con `whitelist` y `forbidNonWhitelisted`) |
-| Autenticación | `@nestjs/jwt`, `@nestjs/passport`, `passport-jwt`, `bcrypt` (**definida, aún no integrada**, ver §5.6) |
+| Autenticación | `@nestjs/jwt`, `@nestjs/passport`, `passport-jwt`, `bcrypt` (integrada con `JwtAuthGuard`, `PasswordChangeGuard`, `RolesGuard` y `LoginThrottlerGuard`) |
 | Configuración | `@nestjs/config` (`.env`) |
-| Imágenes | Cloudinary (plan gratuito), *pendiente de integrar* |
+| Imágenes | Cloudinary (`cloudinary` v2 SDK vía `CloudinaryImageStorageAdapter`, con fallback automático a `NoopImageStorageAdapter` si no hay credenciales) |
 | Notificaciones | Links `https://wa.me/<phone>?text=<mensaje>`, sin API de pago |
 | Calidad | ESLint + Prettier (`singleQuote`, `trailingComma: all`) |
 | BD local | Docker Compose (`postgres:15.3`) |
@@ -75,16 +75,16 @@ src/
 │       ├── postgres/           DatabaseModule, typeorm.config.ts, entity/, mapper/, repositorios TypeORM y UnitOfWork
 │       ├── security/           BcryptPasswordHasherAdapter
 │       ├── notification/       WhatsAppPaymentReminderAdapter (links wa.me)
-│       └── storage/            NoopImageStorageAdapter (temporal hasta integrar Cloudinary)
+│       └── storage/            CloudinaryImageStorageAdapter y NoopImageStorageAdapter (fallback sin credenciales)
 ├── common/
 │   ├── config/                 app.config.ts, env.validation.ts (class-validator)
 │   ├── decorators/             @CurrentUser, @Roles, @Public
 │   ├── exceptions/             GlobalExceptionFilter
-│   ├── guards/                 DevAuthGuard (temporal), RolesGuard
+│   ├── guards/                 JwtAuthGuard, PasswordChangeGuard, RolesGuard, LoginThrottlerGuard
 │   ├── interceptors/           HttpLoggingInterceptor, ResponseInterceptor
 │   ├── logger/                 AppLoggerService
 │   ├── response-states/        Catálogo de estados y códigos estandarizados de respuesta
-│   ├── strategies/             Reservado para JwtStrategy (inactivo hasta integrar JWT)
+│   ├── strategies/             JwtStrategy (Passport JWT)
 │   └── utils/                  Formateadores COP y fechas en America/Bogota
 ├── domain/
 │   └── src/
@@ -358,13 +358,12 @@ npm run start:dev            # watch mode → http://localhost:3000/api
 
 ### Variables de entorno (`.env.example`)
 
-`NODE_ENV`, `PORT`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_SCHEMA` (= `store`), `DB_SYNCHRONIZE`.
+`NODE_ENV`, `PORT`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_SCHEMA` (= `store`), `DB_SYNCHRONIZE`, `JWT_SECRET`, `LOGIN_THROTTLE_LIMIT`, `LOGIN_THROTTLE_TTL_MS`, `ADMIN_SEED_NAME`, `ADMIN_SEED_PASSWORD`, `CORS_ORIGINS`.
 
-Variables pendientes de agregar cuando se integren los servicios:
-- `JWT_SECRET`
-- `CLOUDINARY_CLOUD_NAME`
-- `CLOUDINARY_API_KEY`
-- `CLOUDINARY_API_SECRET`
+Variables opcionales para habilitar subida de imágenes a Cloudinary (si se omiten, se usa `NoopImageStorageAdapter`):
+- `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` (o bien `CLOUDINARY_URL`)
+- `CLOUDINARY_FOLDER` (por defecto `mapgis-store/products`)
+- `CLOUDINARY_FOLDER_MODE` (`dynamic` | `fixed`, por defecto `dynamic`)
 
 ---
 
@@ -412,23 +411,23 @@ Dependencias previstas y aprobadas para cuando se necesiten:
 | Entities TypeORM (6 tablas + `TimestampedEntity`) y persistence mappers | ✅ |
 | Modelos de dominio, excepciones (`domain/src/common`) y `BillingPolicy` | ✅ |
 | Interfaces y `DI_TOKENS` (`domain/src/interface`) | ✅ |
-| Casos de uso (`domain/src/usecase`), excepto `AuthenticateUseCase` (va con JWT) | ✅ |
+| Casos de uso (`domain/src/usecase`) | ✅ |
 | Repositorios TypeORM (incl. `health`) + `TypeOrmUnitOfWork` | ✅ |
 | Adaptadores `BcryptPasswordHasher` y `WhatsAppPaymentReminder` | ✅ |
-| `NoopImageStorageAdapter` temporal (listo para reemplazar por Cloudinary) | ✅ |
+| `CloudinaryImageStorageAdapter` + fallback `NoopImageStorageAdapter` (`DI_TOKENS.IMAGE_STORAGE`) | ✅ |
 | Handlers (`handler/`), Controllers (`adapter/in/http`), DTOs y mappers (`model/`) | ✅ |
-| `GlobalExceptionFilter`, `ResponseInterceptor`, `HttpLoggingInterceptor`, `DevAuthGuard`, `RolesGuard`, `AppLoggerService` | ✅ |
+| `GlobalExceptionFilter`, `ResponseInterceptor`, `HttpLoggingInterceptor`, `JwtAuthGuard`, `PasswordChangeGuard`, `RolesGuard`, `LoginThrottlerGuard`, `AppLoggerService` | ✅ |
 | Cableado completo en `instance-domain.module.ts` y `app.module.ts` | ✅ |
-| Seed del admin inicial | ⏳ |
-| Cloudinary (`CloudinaryImageStorageAdapter`) | ⏳ |
-| JWT + Passport (`common/strategies`) | ⏳ (al final) |
+| Seed del admin inicial | ✅ |
+| Cloudinary (`CloudinaryImageStorageAdapter` + `CloudinaryConfig`) | ✅ |
+| JWT + Passport (`common/strategies`) | ✅ |
 
 **Orden de implementación acordado:**
-1. Dominio.
-2. CRUD de productos y clientes.
-3. `RegisterPurchase`.
-4. `CloseBillingCycle`.
-5. Cloudinary.
-6. Autenticación.
+1. Dominio. ✅
+2. CRUD de productos y clientes. ✅
+3. `RegisterPurchase`. ✅
+4. `CloseBillingCycle`. ✅
+5. Cloudinary. ✅
+6. Autenticación. ✅
 
 Actualiza esta tabla al completar cada paso.
